@@ -155,8 +155,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), view(new PdfView(
     QList<QAction *> documentActions{close, exportAction, findAction, printAction};
     documentActions << action(QStringLiteral("|◀"), QKeySequence(Qt::CTRL | Qt::Key_Home),
                               [this] { view->goToPage(0); });
-    documentActions << action(QStringLiteral("◀"), QKeySequence(Qt::Key_PageUp),
-                              [this] { view->previousPage(); });
+    auto *previousPage = action(QStringLiteral("◀"), QKeySequence(),
+                                [this] { view->previousPage(); });
+    previousPage->setToolTip(uiText(QStringLiteral("Předchozí stránka")) + QStringLiteral(" (↑)"));
+    documentActions << previousPage;
     page = new QSpinBox(bar);
     page->setRange(1, 1);
     page->setKeyboardTracking(false);
@@ -168,8 +170,10 @@ MainWindow::MainWindow(QWidget *parent) : QMainWindow(parent), view(new PdfView(
         view->goToPage(page->value() - 1);
         view->setFocus();
     });
-    documentActions << action(QStringLiteral("▶"), QKeySequence(Qt::Key_PageDown),
-                              [this] { view->nextPage(); });
+    auto *nextPage = action(QStringLiteral("▶"), QKeySequence(),
+                            [this] { view->nextPage(); });
+    nextPage->setToolTip(uiText(QStringLiteral("Další stránka")) + QStringLiteral(" (↓)"));
+    documentActions << nextPage;
     documentActions << action(QStringLiteral("▶|"), QKeySequence(Qt::CTRL | Qt::Key_End),
                               [this] { view->goToPage(view->pageCount() - 1); });
     bar->addSeparator();

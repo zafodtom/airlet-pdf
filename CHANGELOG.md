@@ -1,5 +1,13 @@
 # Airlet PDF — changelog
 
+## 0.7.1 — navigation and explicit print layout
+
+- Use Up/Down arrows for previous/next page while the document has focus; preserve editor arrow keys.
+- Confirm paper size and portrait/landscape orientation explicitly for the selected printer.
+- Preserve the standard paper ID, unrotated dimensions, margins and orientation across the print worker boundary.
+- Reject a refused paper size/orientation before submitting any pages instead of silently printing with different settings.
+- Document Explorer thumbnail/preview dependencies and the effect of changing the default PDF application.
+
 ## 0.7.0 — separate PDFs from images
 
 - Choose one combined PDF or a separate single-page PDF for every selected image.

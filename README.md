@@ -34,7 +34,7 @@ Use **Settings → Updates…** to check manually for a new version. After confi
 | --- | --- |
 | Open / close PDF | Ctrl+O / Ctrl+W |
 | Search / print / export | Ctrl+F / Ctrl+P / Ctrl+E |
-| Previous / next page | PageUp / PageDown |
+| Previous / next page | ↑ / ↓ |
 | First / last page | Ctrl+Home / Ctrl+End |
 | Zoom | Ctrl+mouse wheel, Ctrl+plus / Ctrl+minus |
 | Actual size / fit width / whole page | Ctrl+0 / Ctrl+1 / Ctrl+2 |
@@ -86,7 +86,7 @@ Novou verzi můžete ručně zkontrolovat přes **Nastavení → Aktualizace…*
 | --- | --- |
 | Otevřít / zavřít PDF | Ctrl+O / Ctrl+W |
 | Hledání / tisk / export | Ctrl+F / Ctrl+P / Ctrl+E |
-| Předchozí / další stránka | PageUp / PageDown |
+| Předchozí / další stránka | ↑ / ↓ |
 | První / poslední stránka | Ctrl+Home / Ctrl+End |
 | Přiblížení | Ctrl+kolečko, Ctrl+plus / Ctrl+minus |
 | Skutečná velikost / šířka / celá stránka | Ctrl+0 / Ctrl+1 / Ctrl+2 |

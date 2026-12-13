@@ -797,7 +797,14 @@ void PdfView::cancelSelectionImage() {
     service.cancelArea();
 }
 void PdfView::keyPressEvent(QKeyEvent *e) {
-    if (e->matches(QKeySequence::Copy) && !selectedText().isEmpty()) {
+    if (e->modifiers() == Qt::NoModifier &&
+        (e->key() == Qt::Key_Up || e->key() == Qt::Key_Down)) {
+        if (e->key() == Qt::Key_Up)
+            previousPage();
+        else
+            nextPage();
+        e->accept();
+    } else if (e->matches(QKeySequence::Copy) && !selectedText().isEmpty()) {
         QApplication::clipboard()->setText(selectedText());
         e->accept();
     } else if (e->key() == Qt::Key_Escape) {

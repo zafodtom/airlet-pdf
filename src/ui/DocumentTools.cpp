@@ -1,6 +1,7 @@
 #include "DocumentTools.h"
 #include "MainWindow.h"
 #include "PdfView.h"
+#include "export/PrintLayout.h"
 #include "i18n/Language.h"
 #include <QAction>
 #include <QCheckBox>
@@ -24,6 +25,7 @@
 #include <QPointer>
 #include <QPrintDialog>
 #include <QPrinter>
+#include <QPrinterInfo>
 #include <QProcess>
 #include <QProgressDialog>
 #include <QPushButton>
@@ -403,6 +405,52 @@ void DocumentTools::print() {
     dialog.setOption(QAbstractPrintDialog::PrintSelection, false);
     if (dialog.exec() != QDialog::Accepted)
         return;
+    // The native dialog selects the device/range. Make the physical paper and
+    // orientation explicit in Airlet too, independently of driver defaults.
+    QDialog paperDialog(d->window);
+    paperDialog.setWindowTitle(uiText(QStringLiteral("Formát a orientace tisku")));
+    QFormLayout paperForm(&paperDialog);
+    QLabel printerLabel(printer.printerName());
+    paperForm.addRow(uiText(QStringLiteral("Tiskárna")), &printerLabel);
+    auto papers = QPrinterInfo(printer).supportedPageSizes();
+    const auto selectedPaper = printer.pageLayout().pageSize();
+    int selected = -1;
+    for (int i = 0; i < papers.size(); ++i)
+        if (papers[i].isEquivalentTo(selectedPaper))
+            selected = i;
+    if (selected < 0) {
+        selected = papers.size();
+        papers.append(selectedPaper);
+    }
+    QComboBox paperSize, orientation;
+    for (const auto &paper : papers) {
+        const auto mm = paper.size(QPageSize::Millimeter);
+        paperSize.addItem(QStringLiteral("%1 (%2 × %3 mm)")
+                              .arg(paper.name()).arg(mm.width()).arg(mm.height()));
+    }
+    paperSize.setCurrentIndex(selected);
+    orientation.addItem(uiText(QStringLiteral("Na výšku")), int(QPageLayout::Portrait));
+    orientation.addItem(uiText(QStringLiteral("Na šířku")), int(QPageLayout::Landscape));
+    orientation.setCurrentIndex(orientation.findData(int(printer.pageLayout().orientation())));
+    paperForm.addRow(uiText(QStringLiteral("Formát papíru")), &paperSize);
+    paperForm.addRow(uiText(QStringLiteral("Orientace")), &orientation);
+    QDialogButtonBox paperButtons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    paperButtons.button(QDialogButtonBox::Ok)->setText(uiText(QStringLiteral("Tisk")));
+    paperForm.addRow(&paperButtons);
+    connect(&paperButtons, &QDialogButtonBox::accepted, &paperDialog, &QDialog::accept);
+    connect(&paperButtons, &QDialogButtonBox::rejected, &paperDialog, &QDialog::reject);
+    if (paperDialog.exec() != QDialog::Accepted)
+        return;
+    auto layout = printer.pageLayout();
+    layout.setPageSize(papers[paperSize.currentIndex()]);
+    layout.setOrientation(QPageLayout::Orientation(orientation.currentData().toInt()));
+    if (!printer.setPageLayout(layout) ||
+        printer.pageLayout().orientation() != layout.orientation() ||
+        !printer.pageLayout().pageSize().isEquivalentTo(layout.pageSize())) {
+        QMessageBox::warning(d->window, uiText(QStringLiteral("Tisk")),
+                             uiText(QStringLiteral("Tiskárna nepřijala zvolený formát nebo orientaci papíru.")));
+        return;
+    }
     auto job = d->document("print");
     auto range = QStringLiteral("1-%1").arg(d->view->pageCount());
     if (printer.printRange() == QPrinter::CurrentPage)
@@ -412,11 +460,10 @@ void DocumentTools::print() {
         if (range.isEmpty())
             range = QStringLiteral("%1-%2").arg(printer.fromPage()).arg(printer.toPage());
     }
-    const auto mm = printer.pageLayout().fullRect(QPageLayout::Millimeter).size();
-    const auto margins = printer.pageLayout().margins(QPageLayout::Millimeter);
-    job["marginsMm"] = QJsonArray{margins.left(), margins.top(), margins.right(), margins.bottom()};
+    const auto settings = serializePrintLayout(printer.pageLayout());
+    for (auto it = settings.begin(); it != settings.end(); ++it)
+        job[it.key()] = it.value();
     job["range"] = range;
-    job["paperMm"] = QJsonArray{mm.width(), mm.height()};
     job["resolution"] = printer.resolution();
     job["copies"] = printer.copyCount();
     job["collate"] = printer.collateCopies();

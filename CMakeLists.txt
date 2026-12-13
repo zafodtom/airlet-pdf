@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(AirletPDF VERSION 0.7.0 LANGUAGES CXX)
+project(AirletPDF VERSION 0.7.1 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -17,6 +17,7 @@ add_library(airlet_core STATIC
   src/core/Selection.cpp src/core/Selection.h
   src/export/PageExport.cpp src/export/PageExport.h
   src/export/DocumentJobs.cpp src/export/DocumentJobs.h
+  src/export/PrintLayout.cpp src/export/PrintLayout.h
   src/export/ImageSaveJob.cpp src/export/ImageSaveJob.h
   src/pdfium/PdfiumEngine.cpp src/pdfium/PdfiumEngine.h
   src/render/RenderService.cpp src/render/RenderService.h
