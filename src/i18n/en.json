@@ -202,5 +202,14 @@
   "Samostatné PDF pro každý obrázek": "Separate PDF for each image",
   "Výstup:": "Output:",
   "Každý obrázek vytvoří vlastní PDF se stejným názvem.": "Each image creates its own PDF with the same base name.",
-  "Vybrat složku pro samostatné PDF": "Choose folder for separate PDFs"
+  "Vybrat složku pro samostatné PDF": "Choose folder for separate PDFs",
+  "Formát a orientace tisku": "Print paper size and orientation",
+  "Tiskárna": "Printer",
+  "Formát papíru": "Paper size",
+  "Orientace": "Orientation",
+  "Na výšku": "Portrait",
+  "Na šířku": "Landscape",
+  "Tiskárna nepřijala zvolený formát nebo orientaci papíru.": "The printer did not accept the selected paper size or orientation.",
+  "Předchozí stránka": "Previous page",
+  "Další stránka": "Next page"
 }

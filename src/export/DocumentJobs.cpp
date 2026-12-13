@@ -1,5 +1,6 @@
 #include "DocumentJobs.h"
 #include "PageExport.h"
+#include "PrintLayout.h"
 #include "core/Geometry.h"
 #include "core/PdfEngine.h"
 #include "i18n/Language.h"
@@ -230,26 +231,24 @@ static int printPdf(PdfEngine &engine, int count, const QJsonObject &job) {
         if (!printer.isValid())
             return fail(uiText(QStringLiteral("Tiskárna není dostupná.")));
     }
-    const auto mm = job["paperMm"].toArray();
-    if (mm.size() != 2)
+    QPageLayout layout;
+    if (!deserializePrintLayout(job, layout))
         return fail(uiText(QStringLiteral("Neplatný formát papíru.")));
-    printer.setPageSize(
-        QPageSize(QSizeF(mm[0].toDouble(), mm[1].toDouble()), QPageSize::Millimeter));
-    printer.setPageOrientation(QPageLayout::Portrait); // dimensions already include orientation
-    const auto margins = job["marginsMm"].toArray();
-    if (margins.size() == 4)
-        printer.setPageMargins(QMarginsF(margins[0].toDouble(), margins[1].toDouble(),
-                                         margins[2].toDouble(), margins[3].toDouble()),
-                               QPageLayout::Millimeter);
-    printer.setFullPage(false);
+    // Apply driver-affecting settings before the layout, then verify the driver
+    // accepted the paper and orientation before submitting any page.
     printer.setResolution(std::clamp(job["resolution"].toInt(300), 72, 1200));
+    printer.setPaperSource(QPrinter::PaperSource(job["paperSource"].toInt(QPrinter::Auto)));
+    printer.setFullPage(false);
     printer.setDocName(QFileInfo(job["source"].toString()).fileName());
     printer.setColorMode(job["gray"].toBool() ? QPrinter::GrayScale : QPrinter::Color);
     printer.setDuplex(QPrinter::DuplexMode(job["duplex"].toInt()));
-    printer.setPaperSource(QPrinter::PaperSource(job["paperSource"].toInt(QPrinter::Auto)));
     const int copies = std::clamp(job["copies"].toInt(1), 1, 99);
     printer.setCopyCount(printer.supportsMultipleCopies() ? copies : 1);
     printer.setCollateCopies(job["collate"].toBool());
+    if (!printer.setPageLayout(layout) ||
+        printer.pageLayout().orientation() != layout.orientation() ||
+        !printer.pageLayout().pageSize().isEquivalentTo(layout.pageSize()))
+        return fail(uiText(QStringLiteral("Tiskárna nepřijala zvolený formát nebo orientaci papíru.")));
     const int manualCopies = printer.supportsMultipleCopies() ? 1 : copies;
     QVector<int> sequence;
     if (job["collate"].toBool())

@@ -10,7 +10,7 @@ Od 0.4.1 se znaky aktuálního nálezu a výběru myší slučují do souvislýc
 
 ## Tisk
 
-Ctrl+P nebo Soubor → Tisk otevře systémový dialog. Podporuje aktuální stránku, všechny nebo rozsah, papír/orientaci, okraje, barevnost, pořadí, kopie a duplex podle možností tiskárny. Dokument se znovu otevře až v pomocném procesu. Aktuální dočasná otočení se použijí i při tisku. Každá stránka se přizpůsobí do tisknutelné oblasti bez ořezu a se zachováním poměru stran.
+Ctrl+P nebo Soubor → Tisk otevře systémový dialog. Podporuje aktuální stránku, všechny nebo rozsah, papír/orientaci, okraje, barevnost, pořadí, kopie a duplex podle možností tiskárny. Po systémovém dialogu Airlet výslovně nabídne formát papíru podporovaný vybranou tiskárnou a orientaci na výšku/šířku. Zvolený standardní formát (např. A4) a orientace se předají odděleně do pomocného procesu; odmítnutí těchto parametrů vyvolá chybu před odesláním stránek. Dokument se znovu otevře až v pomocném procesu. Aktuální dočasná otočení se použijí i při tisku. Každá stránka se přizpůsobí do tisknutelné oblasti bez ořezu a se zachováním poměru stran.
 
 V této verzi se tisk rasterizuje po dlaždicích 512 px při 300 DPI (150 DPI, pokud dokument dovoluje pouze nízkou kvalitu tisku). Nejde o vektorový přenos PDF na tiskárnu. Proces průběžně hlásí dokončené stránky. Zrušení jej ukončí; stránky již předané systému mohou zůstat v tiskové frontě, odkud je lze případně zrušit. Zpráva o úspěchu znamená předání úlohy tiskovému systému, nikoliv potvrzení fyzického vytištění. Pro tisk do PDF se používá pracovní adresář a nový cílový název, existující soubory se nepřepisují.
 

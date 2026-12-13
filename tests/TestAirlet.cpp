@@ -4,6 +4,7 @@
 #include "core/Selection.h"
 #include "export/ImageSaveJob.h"
 #include "export/PageExport.h"
+#include "export/PrintLayout.h"
 #include "i18n/Language.h"
 #include "render/RenderService.h"
 #include "render/TileCache.h"
@@ -33,9 +34,11 @@
 #include <QMessageBox>
 #include <QPainter>
 #include <QProcess>
+#include <QPrinter>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QSignalSpy>
+#include <QSpinBox>
 #include <QStatusBar>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -571,7 +574,10 @@ class TestAirlet final : public QObject {
                           {"source", fixture("basic.pdf")},
                           {"range", "1,3"},
                           {"rotations", QJsonArray{1, 0, 0}},
-                          {"paperMm", QJsonArray{297, 210}},
+                          {"paperMm", QJsonArray{210, 297}},
+                          {"pageSizeId", int(QPageSize::A4)},
+                          {"orientation", int(QPageLayout::Landscape)},
+                          {"marginsMm", QJsonArray{0, 0, 0, 0}},
                           {"pdf", true},
                           {"temporary", dir.path()},
                           {"output", dir.filePath("printed.pdf")},
@@ -582,8 +588,17 @@ class TestAirlet final : public QObject {
         QCOMPARE(opened.error, OpenError::None);
         QCOMPARE(opened.pages, 2);
         QVERIFY(engine->pageInfo(0).points.width() > engine->pageInfo(0).points.height());
+        QVERIFY(std::abs(engine->pageInfo(0).points.width() - 841.89) < 2);
+        QVERIFY(std::abs(engine->pageInfo(0).points.height() - 595.28) < 2);
         engine->close();
         QCOMPARE(run(print), 1);
+        print["output"] = dir.filePath("portrait-print.pdf");
+        print["orientation"] = int(QPageLayout::Portrait);
+        QCOMPARE(run(print), 0);
+        QCOMPARE(engine->open(print["output"].toString(), {}).error, OpenError::None);
+        QVERIFY(std::abs(engine->pageInfo(0).points.width() - 595.28) < 2);
+        QVERIFY(std::abs(engine->pageInfo(0).points.height() - 841.89) < 2);
+        engine->close();
         print["output"] = dir.filePath("invalid-print.pdf");
         print["range"] = "0";
         QCOMPARE(run(print), 1);
@@ -1263,6 +1278,62 @@ class TestAirlet final : public QObject {
         view.viewport()->update();
         QTest::qWait(50);
         QCOMPARE(view.jobsStarted(), jobs);
+    }
+    void printPaperIdentityAndOrientation() {
+        for (auto id : {QPageSize::A4, QPageSize::A3, QPageSize::Letter, QPageSize::Custom}) {
+            const auto paper = id == QPageSize::Custom
+                                   ? QPageSize(QSizeF(188, 277), QPageSize::Millimeter)
+                                   : QPageSize(id);
+            for (auto orientation : {QPageLayout::Portrait, QPageLayout::Landscape}) {
+                QPageLayout original(paper, orientation, QMarginsF(5, 6, 7, 8), QPageLayout::Millimeter);
+                const auto job = serializePrintLayout(original);
+                QPageLayout restored;
+                QVERIFY(deserializePrintLayout(job, restored));
+                QCOMPARE(restored.pageSize().id(), paper.id());
+                QCOMPARE(restored.orientation(), orientation);
+                QCOMPARE(restored.fullRect(), original.fullRect());
+                QCOMPARE(restored.margins(), original.margins());
+                QPrinter printer;
+                printer.setOutputFormat(QPrinter::PdfFormat);
+                QVERIFY(printer.setPageLayout(restored));
+                QCOMPARE(printer.pageLayout().pageSize().id(), paper.id());
+                QCOMPARE(printer.pageLayout().orientation(), orientation);
+                auto invalid = job;
+                invalid["orientation"] = 42;
+                QVERIFY(!deserializePrintLayout(invalid, restored));
+                invalid = job;
+                invalid["paperMm"] = QJsonArray{-1, 297};
+                QVERIFY(!deserializePrintLayout(invalid, restored));
+                invalid = job;
+                invalid["pageSizeId"] = -1;
+                QVERIFY(!deserializePrintLayout(invalid, restored));
+            }
+        }
+    }
+    void arrowPageNavigationPreservesEditorKeys() {
+        MainWindow window;
+        window.resize(1050, 800);
+        window.show();
+        window.activateWindow();
+        auto *view = window.pdfView();
+        QSignalSpy opened(view, &PdfView::documentOpened);
+        window.openFile(fixture("basic.pdf"));
+        QTRY_COMPARE(opened.size(), 1);
+        view->setFocus();
+        QTRY_VERIFY(view->hasFocus());
+        QTest::keyClick(view, Qt::Key_Down);
+        QTRY_COMPARE(view->currentPage(), 1);
+        QTest::keyClick(view, Qt::Key_Up);
+        QTRY_COMPARE(view->currentPage(), 0);
+        auto *page = window.findChild<QSpinBox *>();
+        QVERIFY(page);
+        page->setFocus();
+        QTest::keyClick(page, Qt::Key_Up);
+        QCOMPARE(page->value(), 2);
+        QCOMPARE(view->currentPage(), 0);
+        QTest::keyClick(page, Qt::Key_Down);
+        QCOMPARE(page->value(), 1);
+        QCOMPARE(view->currentPage(), 0);
     }
     void mainWindowSmoke() {
         MainWindow window;
