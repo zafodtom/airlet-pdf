@@ -10,9 +10,13 @@ Od 0.4.1 se znaky aktuálního nálezu a výběru myší slučují do souvislýc
 
 ## Tisk
 
-Ctrl+P nebo Soubor → Tisk otevře systémový dialog. Podporuje aktuální stránku, všechny nebo rozsah, papír/orientaci, okraje, barevnost, pořadí, kopie a duplex podle možností tiskárny. Po systémovém dialogu Airlet výslovně nabídne formát papíru podporovaný vybranou tiskárnou a orientaci na výšku/šířku. Zvolený standardní formát (např. A4) a orientace se předají odděleně do pomocného procesu; odmítnutí těchto parametrů vyvolá chybu před odesláním stránek. Dokument se znovu otevře až v pomocném procesu. Aktuální dočasná otočení se použijí i při tisku. Každá stránka se přizpůsobí do tisknutelné oblasti bez ořezu a se zachováním poměru stran.
+Ctrl+P otevře jeden dialog Airletu. Vyberte tiskárnu, všechny stránky, aktuální stránku nebo rozsah (např. 1–5, 8, 12) a počet kopií. Další možnosti obsahují kompletování, opačné pořadí, barvu a duplex podle možností zařízení. Uložit jako PDF otevře výběr cílového souboru.
 
-V této verzi se tisk rasterizuje po dlaždicích 512 px při 300 DPI (150 DPI, pokud dokument dovoluje pouze nízkou kvalitu tisku). Nejde o vektorový přenos PDF na tiskárnu. Proces průběžně hlásí dokončené stránky. Zrušení jej ukončí; stránky již předané systému mohou zůstat v tiskové frontě, odkud je lze případně zrušit. Zpráva o úspěchu znamená předání úlohy tiskovému systému, nikoliv potvrzení fyzického vytištění. Pro tisk do PDF se používá pracovní adresář a nový cílový název, existující soubory se nepřepisují.
+Pro běžný tisk ponechte výchozí papír a automatickou orientaci. Airlet otočí obsah jednotlivých stránek do tisknutelné oblasti, včetně kombinace výškových a šířkových výkresů. Ruční volby na výšku a na šířku nastavují orientaci listu, obsah se přizpůsobí bez ořezu. Velikost papíru se volí pro celou úlohu.
+
+Pomocný proces vytváří tiskové zařízení přímo pro zvolenou frontu. U fyzické tiskárny přebírá okraje, zásobník, typ média a rozlišení z ovladače. Pokud potřebujete zvláštní volby výrobce (např. účtovací kód), nastavte je v předvolbách fronty Windows. Při chybě zkontrolujte název fronty, formát a hlášení ve Windows i na zařízení. Potvrzení na stavovém řádku znamená předání úlohy, fyzický výtisk může ještě vyžadovat zásah u tiskárny.
+
+Stránky se vykreslují po dlaždicích 512 px s limitem 300 DPI (150 DPI při omezeném oprávnění) a podle cílové velikosti. Zrušení ukončí pomocný proces. Listy už předané systému lze případně zrušit ve frontě. Vestavěný výstup PDF používá pracovní adresář a nepřepisuje soubory.
 
 ## PDF z obrázků
 
