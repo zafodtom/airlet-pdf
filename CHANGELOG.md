@@ -1,5 +1,11 @@
 # Airlet PDF — changelog
 
+## 0.7.2 — simpler printing
+
+- Replace the two print dialogs with one Airlet dialog and use the selected queue directly.
+- Keep driver defaults for paper, tray, margins and resolution. Auto-fit each page, with manual paper and orientation options.
+- Report submission in the status bar and identify unavailable queues.
+
 ## 0.7.1 — navigation and explicit print layout
 
 - Use Up/Down arrows for previous/next page while the document has focus; preserve editor arrow keys.

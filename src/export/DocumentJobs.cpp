@@ -13,6 +13,7 @@
 #include <QPainter>
 #include <QPdfWriter>
 #include <QPrinter>
+#include <QPrinterInfo>
 #include <QSet>
 #include <QTemporaryFile>
 #include <algorithm>
@@ -210,9 +211,15 @@ static int printPdf(PdfEngine &engine, int count, const QJsonObject &job) {
         return fail(error);
     if (job["reverse"].toBool())
         std::reverse(pages.begin(), pages.end());
-    auto printerOwner = std::make_unique<QPrinter>(QPrinter::HighResolution);
+    const bool pdf = job["pdf"].toBool();
+    const auto name = job["printer"].toString();
+    const auto info = pdf ? QPrinterInfo() : QPrinterInfo::printerInfo(name);
+    if (!pdf && (name.isEmpty() || info.isNull() || info.printerName() != name))
+        return fail(uiText(QStringLiteral("Tiskárna není dostupná.")) + " " + name);
+    // Construct the engine for this queue. Switching from the system default
+    // can transfer the other device's paper, margins and orientation on Windows.
+    auto printerOwner = std::make_unique<QPrinter>(info, QPrinter::HighResolution);
     auto &printer = *printerOwner;
-    const bool pdf = job["pdf"].toBool(); // deterministic PDF backend also used in tests
     const auto target = job["output"].toString();
     QTemporaryFile file(QDir(job["temporary"].toString()).filePath("print-XXXXXX.pdf"));
     if (pdf) {
@@ -222,34 +229,71 @@ static int printPdf(PdfEngine &engine, int count, const QJsonObject &job) {
             return fail(file.errorString());
         file.setAutoRemove(false);
         const auto tempPath = file.fileName();
-        // Destroy the temporary-file handle before QPrinter opens this path on Windows.
         file.remove();
         printer.setOutputFormat(QPrinter::PdfFormat);
         printer.setOutputFileName(tempPath);
-    } else {
-        printer.setPrinterName(job["printer"].toString());
-        if (!printer.isValid())
-            return fail(uiText(QStringLiteral("Tiskárna není dostupná.")));
+        printer.setResolution(std::clamp(job["resolution"].toInt(300), 72, 1200));
+    } else if (!printer.isValid() || printer.outputFormat() != QPrinter::NativeFormat ||
+               printer.printerName() != name) {
+        return fail(uiText(QStringLiteral("Tiskárna není dostupná.")) + " " + name);
     }
-    QPageLayout layout;
-    if (!deserializePrintLayout(job, layout))
-        return fail(uiText(QStringLiteral("Neplatný formát papíru.")));
-    // Apply driver-affecting settings before the layout, then verify the driver
-    // accepted the paper and orientation before submitting any page.
-    printer.setResolution(std::clamp(job["resolution"].toInt(300), 72, 1200));
-    printer.setPaperSource(QPrinter::PaperSource(job["paperSource"].toInt(QPrinter::Auto)));
-    printer.setFullPage(false);
     printer.setDocName(QFileInfo(job["source"].toString()).fileName());
-    printer.setColorMode(job["gray"].toBool() ? QPrinter::GrayScale : QPrinter::Color);
-    printer.setDuplex(QPrinter::DuplexMode(job["duplex"].toInt()));
+    const int color = job["colorMode"].toInt(-1);
+    const int duplex = job["duplex"].toInt(-1);
+    if (!pdf && color >= 0)
+        printer.setColorMode(QPrinter::ColorMode(color));
+    if (!pdf && duplex >= 0)
+        printer.setDuplex(QPrinter::DuplexMode(duplex));
     const int copies = std::clamp(job["copies"].toInt(1), 1, 99);
-    printer.setCopyCount(printer.supportsMultipleCopies() ? copies : 1);
-    printer.setCollateCopies(job["collate"].toBool());
-    if (!printer.setPageLayout(layout) ||
-        printer.pageLayout().orientation() != layout.orientation() ||
-        !printer.pageLayout().pageSize().isEquivalentTo(layout.pageSize()))
-        return fail(uiText(QStringLiteral("Tiskárna nepřijala zvolený formát nebo orientaci papíru.")));
-    const int manualCopies = printer.supportsMultipleCopies() ? 1 : copies;
+    const bool hardwareCopies = !pdf && printer.supportsMultipleCopies();
+    if (!pdf) {
+        printer.setCopyCount(hardwareCopies ? copies : 1);
+        if (hardwareCopies && copies > 1)
+            printer.setCollateCopies(job["collate"].toBool());
+    }
+    const auto rotations = job["rotations"].toArray();
+    const int requested = job["orientation"].toInt(-2);
+    const bool automatic = requested == -1;
+    if (requested < -1 || requested > 1)
+        return fail(uiText(QStringLiteral("Neplatný formát papíru.")));
+    const auto firstSize =
+        rotatedSize(engine.pageInfo(pages.first()).points, rotations.at(pages.first()).toInt());
+    const auto orientation = automatic
+                                 ? (firstSize.width() > firstSize.height() ? QPageLayout::Landscape
+                                                                           : QPageLayout::Portrait)
+                                 : QPageLayout::Orientation(requested);
+    QPageSize selected;
+    if (pdf || job.contains("paperMm")) {
+        auto spec = job;
+        spec["orientation"] = int(orientation);
+        QPageLayout layout;
+        if (!deserializePrintLayout(spec, layout))
+            return fail(uiText(QStringLiteral("Neplatný formát papíru.")));
+        selected = layout.pageSize();
+        if (pdf) {
+            if (!printer.setPageLayout(layout))
+                return fail(uiText(QStringLiteral("Neplatný formát papíru.")));
+        } else {
+            // Recover the driver's own form, including its Windows paper ID.
+            const auto forms = info.supportedPageSizes();
+            const auto match = std::find_if(forms.begin(), forms.end(), [&](const QPageSize &form) {
+                return form.key() == job["paperKey"].toString() && form.isEquivalentTo(selected);
+            });
+            if (match == forms.end() || !printer.setPageSize(*match))
+                return fail(uiText(QStringLiteral("%1 nepřijala formát %2. Zkuste výchozí papír."))
+                                .arg(name, selected.name()));
+        }
+    }
+    // Never replay margins, tray or resolution from another device. For auto
+    // rotation, fit the content to the actual printable area of each sheet.
+    if (!pdf && !automatic && printer.pageLayout().orientation() != orientation)
+        printer.setPageOrientation(orientation);
+    if ((!automatic && printer.pageLayout().orientation() != orientation) ||
+        (selected.isValid() && !printer.pageLayout().pageSize().isEquivalentTo(selected)))
+        return fail(
+            name + "\n" +
+            uiText(QStringLiteral("Tiskárna nepřijala zvolený formát nebo orientaci papíru.")));
+    const int manualCopies = hardwareCopies ? 1 : copies;
     QVector<int> sequence;
     if (job["collate"].toBool())
         for (int c = 0; c < manualCopies; ++c)
@@ -258,26 +302,43 @@ static int printPdf(PdfEngine &engine, int count, const QJsonObject &job) {
         for (int p : pages)
             for (int c = 0; c < manualCopies; ++c)
                 sequence.append(p);
+    const auto context = pdf ? QString()
+                             : QStringLiteral("%1 · %2 · %3\n")
+                                   .arg(name, printer.pageLayout().pageSize().name(),
+                                        printer.pageLayout().orientation() == QPageLayout::Landscape
+                                            ? uiText(QStringLiteral("Na šířku"))
+                                            : uiText(QStringLiteral("Na výšku")));
     QPainter painter;
     if (!painter.begin(&printer))
-        return fail(uiText(QStringLiteral("Tisk se nepodařilo zahájit.")));
-    const auto rotations = job["rotations"].toArray();
+        return fail(context + uiText(QStringLiteral("Tisk se nepodařilo zahájit.")));
     for (int i = 0; i < sequence.size(); ++i) {
         if (i && !printer.newPage()) {
             printer.abort();
-            return fail(uiText(QStringLiteral("Tisk stránky selhal.")));
+            return fail(context + uiText(QStringLiteral("Tisk stránky selhal.")));
         }
-        const int p = sequence[i], rotation = (p < rotations.size() ? rotations[p].toInt() : 0);
-        const auto size = rotatedSize(engine.pageInfo(p).points, rotation);
-        const auto full = QSize(int(std::ceil(size.width() * engine.printDpi() / 72.)),
-                                int(std::ceil(size.height() * engine.printDpi() / 72.)));
+        const int p = sequence[i];
+        int rotation = rotations.at(p).toInt();
+        const auto area = printer.pageRect(QPrinter::DevicePixel);
+        auto size = rotatedSize(engine.pageInfo(p).points, rotation);
+        if (area.isEmpty() || size.isEmpty()) {
+            printer.abort();
+            return fail(name + "\n" + uiText(QStringLiteral("Neplatná tisknutelná oblast.")));
+        }
+        if (automatic && (size.width() > size.height()) != (area.width() > area.height())) {
+            rotation = (rotation + 1) % 4;
+            size.transpose();
+        }
+        // Bound raster work by output size even for a large drawing reduced to A4.
+        const auto dest = fitRect(size, QRectF(0, 0, area.width(), area.height()));
+        const double dpi = std::min(engine.printDpi(), printer.resolution());
+        const double scale = std::min(dpi / 72., dest.width() / size.width() * dpi /
+                                                     std::max(1, printer.resolution()));
+        const auto full = QSize(qCeil(size.width() * scale), qCeil(size.height() * scale));
         if (full.width() <= 0 || full.height() <= 0 || full.width() > 32768 ||
             full.height() > 32768) {
             printer.abort();
             return fail(uiText(QStringLiteral("Stránka je pro tisk příliš velká.")));
         }
-        const auto area = printer.pageRect(QPrinter::DevicePixel);
-        const auto dest = fitRect(size, QRectF(0, 0, area.width(), area.height()));
         for (int y = 0; y < full.height(); y += 512)
             for (int x = 0; x < full.width(); x += 512) {
                 const auto tile = QRect(x, y, 512, 512).intersected(QRect(QPoint(), full));
@@ -295,8 +356,9 @@ static int printPdf(PdfEngine &engine, int count, const QJsonObject &job) {
             }
         report({{"completed", i + 1}, {"total", sequence.size()}});
     }
-    if (!painter.end() || printer.printerState() == QPrinter::Error)
-        return fail(uiText(QStringLiteral("Tisk nebyl dokončen.")));
+    if (!painter.end() || printer.printerState() == QPrinter::Error ||
+        printer.printerState() == QPrinter::Aborted)
+        return fail(context + uiText(QStringLiteral("Tisk nebyl dokončen.")));
     const auto printedPath = printer.outputFileName();
     printerOwner.reset(); // close the native output handle before finalizing on Windows
     if (pdf) {

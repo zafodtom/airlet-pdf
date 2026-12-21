@@ -17,6 +17,7 @@
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDialog>
+#include <QDialogButtonBox>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -599,6 +600,26 @@ class TestAirlet final : public QObject {
         QVERIFY(std::abs(engine->pageInfo(0).points.width() - 595.28) < 2);
         QVERIFY(std::abs(engine->pageInfo(0).points.height() - 841.89) < 2);
         engine->close();
+        print["output"] = dir.filePath("automatic.pdf");
+        print["orientation"] = -1;
+        print["source"] = fixture("mixed-pages.pdf");
+        print["rotations"] = QJsonArray{0, 0, 0};
+        print["range"] = "2-3";
+        print["copies"] = 2;
+        QCOMPARE(run(print), 0);
+        opened = engine->open(print["output"].toString(), {});
+        QCOMPARE(opened.error, OpenError::None);
+        QCOMPARE(opened.pages, 4);
+        QVERIFY(engine->pageInfo(0).points.width() > engine->pageInfo(0).points.height());
+        engine->close();
+        auto missing = print;
+        missing["pdf"] = false;
+        missing["printer"] = "Airlet-nonexistent-queue-53b5cf0a";
+        missing.remove("paperMm");
+        missing.remove("output");
+        QJsonArray failure;
+        QCOMPARE(run(missing, &failure), 1);
+        QVERIFY(failure.last().toObject()["error"].toString().contains(missing["printer"].toString()));
         print["output"] = dir.filePath("invalid-print.pdf");
         print["range"] = "0";
         QCOMPARE(run(print), 1);
@@ -1278,6 +1299,42 @@ class TestAirlet final : public QObject {
         view.viewport()->update();
         QTest::qWait(50);
         QCOMPARE(view.jobsStarted(), jobs);
+    }
+    void singlePrintDialog() {
+        MainWindow window;
+        window.show();
+        window.openFile(fixture("basic.pdf"));
+        QTRY_COMPARE(window.pdfView()->pageCount(), 3);
+        QAction *action = nullptr;
+        for (auto *a : window.findChildren<QAction *>())
+            if (a->shortcut() == QKeySequence(QKeySequence::Print))
+                action = a;
+        QVERIFY(action);
+        bool inspected = false;
+        QTimer::singleShot(0, &window, [&] {
+            auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
+            if (!dialog)
+                return;
+            QTimer::singleShot(0, dialog, &QDialog::reject);
+            QCOMPARE(dialog->objectName(), QString("airletPrint"));
+            auto *device = dialog->findChild<QComboBox *>("printDevice");
+            auto *range = dialog->findChild<QComboBox *>("printRange");
+            auto *orientation = dialog->findChild<QComboBox *>("printOrientation");
+            auto *paper = dialog->findChild<QComboBox *>("printPaper");
+            QVERIFY(device && range && orientation && paper);
+            QCOMPARE(orientation->currentData().toInt(), -1);
+            device->setCurrentIndex(device->count() - 1);
+            QVERIFY(device->currentData().toString().isEmpty());
+            QVERIFY(paper->currentText().contains("A4"));
+            range->setCurrentIndex(2);
+            auto *buttons = dialog->findChild<QDialogButtonBox *>();
+            QVERIFY(buttons);
+            buttons->button(QDialogButtonBox::Ok)->click();
+            QVERIFY(dialog->isVisible());
+            inspected = true;
+        });
+        action->trigger();
+        QVERIFY(inspected);
     }
     void printPaperIdentityAndOrientation() {
         for (auto id : {QPageSize::A4, QPageSize::A3, QPageSize::Letter, QPageSize::Custom}) {

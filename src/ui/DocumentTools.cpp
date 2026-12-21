@@ -1,6 +1,7 @@
 #include "DocumentTools.h"
 #include "MainWindow.h"
 #include "PdfView.h"
+#include "export/PageExport.h"
 #include "export/PrintLayout.h"
 #include "i18n/Language.h"
 #include <QAction>
@@ -23,7 +24,6 @@
 #include <QListWidget>
 #include <QMessageBox>
 #include <QPointer>
-#include <QPrintDialog>
 #include <QPrinter>
 #include <QPrinterInfo>
 #include <QProcess>
@@ -278,15 +278,17 @@ class DocumentTools::State {
         connect(task->progress, &QProgressDialog::canceled, task, [task] { task->cancel(); });
         task->done = [this, title, target, separate, task](bool ok, QString error) {
             operation = nullptr;
+            if (ok && target.isEmpty()) {
+                window->statusBar()->showMessage(uiText(QStringLiteral("Dokument byl předán tiskárně.")), 5000);
+                return;
+            }
             if (ok)
                 QMessageBox::information(
                     window, title,
                     separate ? uiText(QStringLiteral("Vytvořeno %1 PDF ve složce:\n%2"))
                                    .arg(task->completed)
                                    .arg(target)
-                    : target.isEmpty()
-                        ? uiText(QStringLiteral("Dokument byl předán tiskárně."))
-                        : uiText(QStringLiteral("PDF bylo vytvořeno:\n%1")).arg(target));
+                    : uiText(QStringLiteral("PDF bylo vytvořeno:\n%1")).arg(target));
             else {
                 if (separate && task->completed > 0)
                     error += uiText(QStringLiteral(
@@ -395,91 +397,158 @@ void DocumentTools::find() {
 void DocumentTools::print() {
     if (d->source.isEmpty())
         return;
-    QPrinter printer(QPrinter::HighResolution);
-    printer.setDocName(QFileInfo(d->source).fileName());
-    printer.setFromTo(1, d->view->pageCount());
-    QPrintDialog dialog(&printer, d->window);
-    dialog.setMinMax(1, d->view->pageCount());
-    dialog.setOption(QAbstractPrintDialog::PrintCurrentPage, true);
-    dialog.setOption(QAbstractPrintDialog::PrintPageRange, true);
-    dialog.setOption(QAbstractPrintDialog::PrintSelection, false);
-    if (dialog.exec() != QDialog::Accepted)
-        return;
-    // The native dialog selects the device/range. Make the physical paper and
-    // orientation explicit in Airlet too, independently of driver defaults.
-    QDialog paperDialog(d->window);
-    paperDialog.setWindowTitle(uiText(QStringLiteral("Formát a orientace tisku")));
-    QFormLayout paperForm(&paperDialog);
-    QLabel printerLabel(printer.printerName());
-    paperForm.addRow(uiText(QStringLiteral("Tiskárna")), &printerLabel);
-    auto papers = QPrinterInfo(printer).supportedPageSizes();
-    const auto selectedPaper = printer.pageLayout().pageSize();
-    int selected = -1;
-    for (int i = 0; i < papers.size(); ++i)
-        if (papers[i].isEquivalentTo(selectedPaper))
-            selected = i;
-    if (selected < 0) {
-        selected = papers.size();
-        papers.append(selectedPaper);
-    }
-    QComboBox paperSize, orientation;
-    for (const auto &paper : papers) {
-        const auto mm = paper.size(QPageSize::Millimeter);
-        paperSize.addItem(QStringLiteral("%1 (%2 × %3 mm)")
-                              .arg(paper.name()).arg(mm.width()).arg(mm.height()));
-    }
-    paperSize.setCurrentIndex(selected);
+    QDialog dialog(d->window);
+    dialog.setObjectName("airletPrint");
+    dialog.setWindowTitle(uiText(QStringLiteral("Tisk")));
+    dialog.setMinimumWidth(420);
+    QFormLayout form(&dialog);
+    QComboBox device, paper, orientation, range;
+    device.setObjectName("printDevice");
+    paper.setObjectName("printPaper");
+    orientation.setObjectName("printOrientation");
+    range.setObjectName("printRange");
+    const auto names = QPrinterInfo::availablePrinterNames();
+    for (const auto &name : names)
+        device.addItem(name, name);
+    device.addItem(uiText(QStringLiteral("Uložit jako PDF")), QString());
+    const int preferred = names.indexOf(QPrinterInfo::defaultPrinterName());
+    device.setCurrentIndex(preferred >= 0 ? preferred : 0);
+    form.addRow(uiText(QStringLiteral("Tiskárna")), &device);
+    range.addItems({uiText(QStringLiteral("Všechny stránky")),
+                    uiText(QStringLiteral("Aktuální stránka (%1)")).arg(d->view->currentPage() + 1),
+                    uiText(QStringLiteral("Rozsah stránek"))});
+    form.addRow(uiText(QStringLiteral("Stránky")), &range);
+    QLineEdit pages;
+    pages.setPlaceholderText("1-5, 8, 12");
+    form.addRow(&pages);
+    pages.hide();
+    connect(&range, &QComboBox::currentIndexChanged, &dialog, [&](int i) {
+        pages.setVisible(i == 2);
+        if (i == 2)
+            pages.setFocus();
+    });
+    form.addRow(uiText(QStringLiteral("Formát papíru")), &paper);
+    orientation.addItem(uiText(QStringLiteral("Automaticky podle stránky")), -1);
     orientation.addItem(uiText(QStringLiteral("Na výšku")), int(QPageLayout::Portrait));
     orientation.addItem(uiText(QStringLiteral("Na šířku")), int(QPageLayout::Landscape));
-    orientation.setCurrentIndex(orientation.findData(int(printer.pageLayout().orientation())));
-    paperForm.addRow(uiText(QStringLiteral("Formát papíru")), &paperSize);
-    paperForm.addRow(uiText(QStringLiteral("Orientace")), &orientation);
-    QDialogButtonBox paperButtons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    paperButtons.button(QDialogButtonBox::Ok)->setText(uiText(QStringLiteral("Tisk")));
-    paperForm.addRow(&paperButtons);
-    connect(&paperButtons, &QDialogButtonBox::accepted, &paperDialog, &QDialog::accept);
-    connect(&paperButtons, &QDialogButtonBox::rejected, &paperDialog, &QDialog::reject);
-    if (paperDialog.exec() != QDialog::Accepted)
+    form.addRow(uiText(QStringLiteral("Orientace")), &orientation);
+    QSpinBox copies;
+    copies.setRange(1, 99);
+    form.addRow(uiText(QStringLiteral("Kopie")), &copies);
+    QCheckBox more(uiText(QStringLiteral("Další možnosti")));
+    form.addRow(&more);
+    QWidget extra;
+    QFormLayout options(&extra);
+    QComboBox sides, color;
+    options.setContentsMargins(0, 0, 0, 0);
+    options.addRow(uiText(QStringLiteral("Oboustranný tisk")), &sides);
+    options.addRow(uiText(QStringLiteral("Barva")), &color);
+    QCheckBox collate(uiText(QStringLiteral("Kompletovat kopie")));
+    collate.setChecked(true);
+    QCheckBox reverse(uiText(QStringLiteral("Od poslední stránky")));
+    options.addRow(&collate);
+    options.addRow(&reverse);
+    form.addRow(&extra);
+    extra.hide();
+    connect(&more, &QCheckBox::toggled, &extra, &QWidget::setVisible);
+    QList<QPageSize> formats;
+    auto refresh = [&] {
+        const auto name = device.currentData().toString();
+        const bool pdf = name.isEmpty();
+        const auto info = pdf ? QPrinterInfo() : QPrinterInfo::printerInfo(name);
+        paper.clear();
+        formats.clear();
+        if (pdf) {
+            for (auto id : {QPageSize::A4, QPageSize::A3, QPageSize::A5, QPageSize::Letter,
+                            QPageSize::Legal, QPageSize::A2, QPageSize::A1, QPageSize::A0})
+                formats.append(QPageSize(id));
+        } else {
+            formats = info.supportedPageSizes();
+            const auto def = info.defaultPageSize();
+            paper.addItem(def.isValid() ? uiText(QStringLiteral("Výchozí (%1)")).arg(def.name())
+                                        : uiText(QStringLiteral("Výchozí nastavení tiskárny")),
+                          -1);
+        }
+        for (int i = 0; i < formats.size(); ++i) {
+            const auto mm = formats[i].size(QPageSize::Millimeter);
+            paper.addItem(QStringLiteral("%1 (%2 × %3 mm)")
+                              .arg(formats[i].name())
+                              .arg(mm.width())
+                              .arg(mm.height()),
+                          i);
+        }
+        sides.clear();
+        color.clear();
+        const auto defaults = uiText(QStringLiteral("Výchozí nastavení tiskárny"));
+        sides.addItem(defaults, -1);
+        color.addItem(defaults, -1);
+        const auto duplex = info.supportedDuplexModes();
+        if (duplex.contains(QPrinter::DuplexNone))
+            sides.addItem(uiText(QStringLiteral("Jednostranně")), int(QPrinter::DuplexNone));
+        if (duplex.contains(QPrinter::DuplexLongSide))
+            sides.addItem(uiText(QStringLiteral("Dlouhá hrana")), int(QPrinter::DuplexLongSide));
+        if (duplex.contains(QPrinter::DuplexShortSide))
+            sides.addItem(uiText(QStringLiteral("Krátká hrana")), int(QPrinter::DuplexShortSide));
+        for (auto mode : info.supportedColorModes())
+            color.addItem(mode == QPrinter::Color ? uiText(QStringLiteral("Barevně"))
+                                                  : uiText(QStringLiteral("Odstíny šedi")),
+                          int(mode));
+        color.setEnabled(color.count() > 1);
+        sides.setEnabled(sides.count() > 1);
+    };
+    connect(&device, &QComboBox::currentIndexChanged, &dialog, refresh);
+    refresh();
+    QLabel problem;
+    problem.setWordWrap(true);
+    problem.hide();
+    form.addRow(&problem);
+    QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    buttons.button(QDialogButtonBox::Ok)->setText(uiText(QStringLiteral("Tisk")));
+    buttons.button(QDialogButtonBox::Cancel)->setText(uiText(QStringLiteral("Zrušit")));
+    form.addRow(&buttons);
+    connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QString specification;
+    connect(&buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        specification = range.currentIndex() == 0 ? QStringLiteral("1-%1").arg(d->view->pageCount())
+                        : range.currentIndex() == 1 ? QString::number(d->view->currentPage() + 1)
+                                                    : pages.text();
+        QString error;
+        if (parsePageRange(specification, d->view->pageCount(), &error).isEmpty()) {
+            problem.setText(error);
+            problem.show();
+            pages.setFocus();
+            return;
+        }
+        dialog.accept();
+    });
+    if (dialog.exec() != QDialog::Accepted)
         return;
-    auto layout = printer.pageLayout();
-    layout.setPageSize(papers[paperSize.currentIndex()]);
-    layout.setOrientation(QPageLayout::Orientation(orientation.currentData().toInt()));
-    if (!printer.setPageLayout(layout) ||
-        printer.pageLayout().orientation() != layout.orientation() ||
-        !printer.pageLayout().pageSize().isEquivalentTo(layout.pageSize())) {
-        QMessageBox::warning(d->window, uiText(QStringLiteral("Tisk")),
-                             uiText(QStringLiteral("Tiskárna nepřijala zvolený formát nebo orientaci papíru.")));
-        return;
-    }
     auto job = d->document("print");
-    auto range = QStringLiteral("1-%1").arg(d->view->pageCount());
-    if (printer.printRange() == QPrinter::CurrentPage)
-        range = QString::number(d->view->currentPage() + 1);
-    else if (printer.printRange() == QPrinter::PageRange) {
-        range = printer.pageRanges().toString();
-        if (range.isEmpty())
-            range = QStringLiteral("%1-%2").arg(printer.fromPage()).arg(printer.toPage());
-    }
-    const auto settings = serializePrintLayout(printer.pageLayout());
-    for (auto it = settings.begin(); it != settings.end(); ++it)
-        job[it.key()] = it.value();
-    job["range"] = range;
-    job["resolution"] = printer.resolution();
-    job["copies"] = printer.copyCount();
-    job["collate"] = printer.collateCopies();
-    job["duplex"] = int(printer.duplex());
-    job["gray"] = printer.colorMode() == QPrinter::GrayScale;
-    job["printer"] = printer.printerName();
-    job["reverse"] = printer.pageOrder() == QPrinter::LastPageFirst;
-    job["paperSource"] = int(printer.paperSource());
-    const bool pdf = printer.outputFormat() == QPrinter::PdfFormat;
+    const auto name = device.currentData().toString();
+    const bool pdf = name.isEmpty();
     job["pdf"] = pdf;
-    auto target = printer.outputFileName();
+    job["printer"] = name;
+    job["range"] = specification;
+    job["copies"] = copies.value();
+    job["collate"] = collate.isChecked();
+    job["reverse"] = reverse.isChecked();
+    job["duplex"] = sides.currentData().toInt();
+    job["colorMode"] = color.currentData().toInt();
+    const int index = paper.currentData().toInt();
+    if (index >= 0) {
+        const auto &selected = formats.at(index);
+        job["paperKey"] = selected.key();
+        const auto settings =
+            serializePrintLayout(QPageLayout(selected, QPageLayout::Portrait, {}));
+        for (auto it = settings.begin(); it != settings.end(); ++it)
+            job[it.key()] = it.value();
+    }
+    job["orientation"] = orientation.currentData().toInt();
+    QString target;
     if (pdf) {
-        if (target.isEmpty())
-            target = QFileDialog::getSaveFileName(d->window, uiText(QStringLiteral("Tisk do PDF")),
-                                                  {}, QStringLiteral("PDF (*.pdf)"), nullptr,
-                                                  QFileDialog::DontConfirmOverwrite);
+        target = QFileDialog::getSaveFileName(d->window, uiText(QStringLiteral("Tisk do PDF")), {},
+                                              QStringLiteral("PDF (*.pdf)"), nullptr,
+                                              QFileDialog::DontConfirmOverwrite);
         if (target.isEmpty())
             return;
         if (!target.endsWith(".pdf", Qt::CaseInsensitive))
